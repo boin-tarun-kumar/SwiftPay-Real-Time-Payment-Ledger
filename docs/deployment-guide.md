@@ -68,6 +68,14 @@ cd analytics-service
 mvn spring-boot:run
 ```
 
+Fraud Detection
+
+```bash
+cd fraud-detection-service
+
+mvn spring-boot:run
+```
+
 ---
 
 ## Swagger URLs
@@ -90,6 +98,12 @@ Analytics
 http://localhost:8082/swagger-ui.html
 ```
 
+Fraud Detection
+
+```text
+http://localhost:8083/actuator/health
+```
+
 ---
 
 ## Health Checks
@@ -100,6 +114,8 @@ http://localhost:8080/actuator/health
 http://localhost:8081/actuator/health
 
 http://localhost:8082/actuator/health
+
+http://localhost:8083/actuator/health
 ```
 
 ---

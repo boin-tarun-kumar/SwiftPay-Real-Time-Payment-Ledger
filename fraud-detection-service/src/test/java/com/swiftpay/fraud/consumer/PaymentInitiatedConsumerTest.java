@@ -1,5 +1,6 @@
 package com.swiftpay.fraud.consumer;
 
+import com.swiftpay.common.enums.CurrencyType;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
 import com.swiftpay.fraud.service.FraudDetectionService;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,20 +31,20 @@ class PaymentInitiatedConsumerTest {
 
         event = mock(PaymentInitiatedEvent.class);
 
-        when(event.getTransactionId())
+        lenient().when(event.getTransactionId())
                 .thenReturn("TXN-10001");
 
-        when(event.getSenderId())
-                .thenReturn("USER-1001");
+        lenient().when(event.getSenderId())
+                .thenReturn(1001L);
 
-        when(event.getReceiverId())
-                .thenReturn("USER-2001");
+        lenient().when(event.getReceiverId())
+                .thenReturn(2001L);
 
-        when(event.getAmount())
+        lenient().when(event.getAmount())
                 .thenReturn(new BigDecimal("5000.00"));
 
-        when(event.getCurrency())
-                .thenReturn("INR");
+        lenient().when(event.getCurrency())
+                .thenReturn(CurrencyType.INR);
     }
 
     @Test
@@ -62,9 +63,9 @@ class PaymentInitiatedConsumerTest {
     }
 
     @Test
-    void shouldIgnoreNullEvent() {
-
-        assertDoesNotThrow(
+    void shouldRejectNullEvent() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
                 () -> consumer.consume(null)
         );
 

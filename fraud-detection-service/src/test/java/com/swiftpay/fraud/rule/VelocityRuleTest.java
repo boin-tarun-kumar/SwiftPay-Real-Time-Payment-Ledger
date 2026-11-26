@@ -8,6 +8,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -32,14 +35,17 @@ class VelocityRuleTest {
         velocityRule =
                 new VelocityRule(redisTemplate);
 
-        when(event.getSenderId())
-                .thenReturn("USER-1001");
+        ReflectionTestUtils.setField(velocityRule, "highVelocityThreshold", 5L);
+        ReflectionTestUtils.setField(velocityRule, "mediumVelocityThreshold", 3L);
+        ReflectionTestUtils.setField(velocityRule, "velocityWindowSeconds", 60L);
 
-        when(event.getTransactionId())
-                .thenReturn("TXN-10001");
+        lenient().when(event.getSenderId())
+                .thenReturn(1001L);
 
-        when(redisTemplate.opsForValue())
+        lenient().when(redisTemplate.opsForValue())
                 .thenReturn(valueOperations);
+        lenient().when(redisTemplate.expire(anyString(), any(Duration.class)))
+                .thenReturn(true);
     }
 
     @Test
@@ -62,7 +68,7 @@ class VelocityRuleTest {
                 valueOperations,
                 times(1)
         ).increment(
-                "fraud:velocity:sender:USER-1001"
+                "fraud:velocity:sender:1001"
         );
     }
 
@@ -120,7 +126,7 @@ class VelocityRuleTest {
 
         verify(redisTemplate)
                 .expire(
-                        eq("fraud:velocity:sender:USER-1001"),
+                        eq("fraud:velocity:sender:1001"),
                         any()
                 );
     }
@@ -143,20 +149,12 @@ class VelocityRuleTest {
     }
 
     @Test
-    void shouldReturnNoRiskWhenRedisReturnsNull() {
+    void shouldFailWhenRedisDoesNotReturnVelocityCount() {
 
         when(valueOperations.increment(anyString()))
                 .thenReturn(null);
 
-        FraudRule.RuleResult result =
-                velocityRule.evaluate(event);
-
-        assertFalse(result.triggered());
-
-        assertEquals(
-                0,
-                result.riskPoints()
-        );
+        assertThrows(IllegalStateException.class, () -> velocityRule.evaluate(event));
     }
 
     @Test

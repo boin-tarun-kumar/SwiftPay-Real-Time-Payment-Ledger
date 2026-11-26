@@ -34,7 +34,8 @@ public class KafkaConsumerConfig {
                 new JsonDeserializer<>(PaymentInitiatedEvent.class);
 
         jsonDeserializer.addTrustedPackages(
-                "com.swiftpay.common.event"
+                "com.swiftpay.common.event",
+                "com.swiftpay.common.enums"
         );
 
         Map<String, Object> properties = new HashMap<>();
@@ -52,11 +53,6 @@ public class KafkaConsumerConfig {
         properties.put(
                 ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
                 StringDeserializer.class
-        );
-
-        properties.put(
-                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
-                JsonDeserializer.class
         );
 
         properties.put(

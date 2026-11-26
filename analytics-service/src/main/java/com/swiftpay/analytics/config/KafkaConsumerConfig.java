@@ -38,6 +38,7 @@ public class KafkaConsumerConfig {
                 "analytics-group"
         );
 
+        @SuppressWarnings("deprecation")
         DefaultKafkaConsumerFactory<String, Object>
                 consumerFactory =
                 new DefaultKafkaConsumerFactory<>(

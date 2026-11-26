@@ -1,11 +1,13 @@
 package com.swiftpay.fraud.service;
 
+import com.swiftpay.common.enums.CurrencyType;
 import com.swiftpay.common.enums.FraudStatus;
 import com.swiftpay.common.enums.RiskLevel;
-import com.swiftpay.common.event.FraudCheckFailedEvent;
-import com.swiftpay.common.event.FraudCheckPassedEvent;
+import com.swiftpay.common.event.FraudCheckResultEvent;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
+import com.swiftpay.fraud.entity.FraudTransaction;
 import com.swiftpay.fraud.producer.FraudResultProducer;
+import com.swiftpay.fraud.repository.FraudTransactionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -23,10 +26,13 @@ import static org.mockito.Mockito.*;
 class FraudDetectionServiceTest {
 
     @Mock
-    private RiskScoreService riskScoreService;
+    private FraudDecisionAgent fraudDecisionAgent;
 
     @Mock
     private FraudResultProducer fraudResultProducer;
+
+    @Mock
+    private FraudTransactionRepository fraudTransactionRepository;
 
     @InjectMocks
     private FraudDetectionServiceImpl fraudDetectionService;
@@ -35,210 +41,84 @@ class FraudDetectionServiceTest {
 
     @BeforeEach
     void setUp() {
-
-        event = mock(PaymentInitiatedEvent.class);
-
-        when(event.getTransactionId())
-                .thenReturn("TXN-10001");
-
-        when(event.getSenderId())
-                .thenReturn("USER-1001");
-
-        when(event.getReceiverId())
-                .thenReturn("USER-2001");
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("5000.00"));
-
-        when(event.getCurrency())
-                .thenReturn("INR");
+        event = new PaymentInitiatedEvent();
+        event.setTransactionId("TXN-10001");
+        event.setSenderId(1001L);
+        event.setReceiverId(2001L);
+        event.setAmount(new BigDecimal("5000.00"));
+        event.setCurrency(CurrencyType.INR);
+        lenient().when(fraudTransactionRepository.findByTransactionId("TXN-10001"))
+                .thenReturn(Optional.empty());
     }
 
     @Test
-    void shouldApproveLowRiskTransaction() {
-
-        when(riskScoreService.calculateRiskScore(event))
-                .thenReturn(20);
-
-        when(riskScoreService.determineRiskLevel(20))
-                .thenReturn(RiskLevel.LOW);
-
-        when(riskScoreService.buildRiskReason(event, 20))
-                .thenReturn("LOW_RISK_TRANSACTION");
+    void shouldPublishAnApprovedDecision() {
+        when(fraudDecisionAgent.evaluate(event))
+                .thenReturn(new FraudDecisionAgent.FraudDecision(
+                        20, RiskLevel.LOW, FraudStatus.APPROVED, "LOW_RISK"
+                ));
 
         fraudDetectionService.evaluateTransaction(event);
 
-        ArgumentCaptor<FraudCheckPassedEvent> captor =
-                ArgumentCaptor.forClass(
-                        FraudCheckPassedEvent.class
-                );
-
-        verify(fraudResultProducer)
-                .publishPassed(captor.capture());
-
-        FraudCheckPassedEvent result =
-                captor.getValue();
-
-        assertEquals(
-                "TXN-10001",
-                result.getTransactionId()
-        );
-
-        assertEquals(
-                FraudStatus.APPROVED,
-                result.getStatus()
-        );
-
-        assertEquals(
-                20,
-                result.getRiskScore()
-        );
-
-        assertEquals(
-                RiskLevel.LOW,
-                result.getRiskLevel()
-        );
-
-        verify(fraudResultProducer, never())
-                .publishFailed(any());
+        ArgumentCaptor<FraudCheckResultEvent> captor =
+                ArgumentCaptor.forClass(FraudCheckResultEvent.class);
+        verify(fraudTransactionRepository).save(any(FraudTransaction.class));
+        verify(fraudResultProducer).publish(captor.capture());
+        assertEquals(FraudStatus.APPROVED, captor.getValue().getFraudStatus());
+        assertEquals(20, captor.getValue().getRiskScore());
     }
 
     @Test
-    void shouldApproveMediumRiskTransaction() {
-
-        when(riskScoreService.calculateRiskScore(event))
-                .thenReturn(50);
-
-        when(riskScoreService.determineRiskLevel(50))
-                .thenReturn(RiskLevel.MEDIUM);
-
-        when(riskScoreService.buildRiskReason(event, 50))
-                .thenReturn("MEDIUM_RISK_TRANSACTION");
+    void shouldPublishABlockedDecision() {
+        when(fraudDecisionAgent.evaluate(event))
+                .thenReturn(new FraudDecisionAgent.FraudDecision(
+                        85, RiskLevel.HIGH, FraudStatus.BLOCKED, "HIGH_TRANSACTION_AMOUNT"
+                ));
 
         fraudDetectionService.evaluateTransaction(event);
 
-        verify(fraudResultProducer)
-                .publishPassed(any(FraudCheckPassedEvent.class));
-
-        verify(fraudResultProducer, never())
-                .publishFailed(any());
+        ArgumentCaptor<FraudCheckResultEvent> captor =
+                ArgumentCaptor.forClass(FraudCheckResultEvent.class);
+        verify(fraudResultProducer).publish(captor.capture());
+        assertEquals(FraudStatus.BLOCKED, captor.getValue().getFraudStatus());
+        assertEquals("HIGH_TRANSACTION_AMOUNT", captor.getValue().getReason());
     }
 
     @Test
-    void shouldBlockHighRiskTransaction() {
-
-        when(riskScoreService.calculateRiskScore(event))
-                .thenReturn(85);
-
-        when(riskScoreService.determineRiskLevel(85))
-                .thenReturn(RiskLevel.HIGH);
-
-        when(riskScoreService.buildRiskReason(event, 85))
-                .thenReturn("HIGH_TRANSACTION_AMOUNT");
+    void shouldRepublishPersistedDecisionWithoutReevaluating() {
+        FraudTransaction previousDecision = FraudTransaction.builder()
+                .transactionId("TXN-10001")
+                .riskScore(90)
+                .riskLevel(RiskLevel.HIGH)
+                .status(FraudStatus.BLOCKED)
+                .reason("HIGH_TRANSACTION_AMOUNT")
+                .build();
+        when(fraudTransactionRepository.findByTransactionId("TXN-10001"))
+                .thenReturn(Optional.of(previousDecision));
 
         fraudDetectionService.evaluateTransaction(event);
 
-        ArgumentCaptor<FraudCheckFailedEvent> captor =
-                ArgumentCaptor.forClass(
-                        FraudCheckFailedEvent.class
-                );
-
-        verify(fraudResultProducer)
-                .publishFailed(captor.capture());
-
-        FraudCheckFailedEvent result =
-                captor.getValue();
-
-        assertEquals(
-                "TXN-10001",
-                result.getTransactionId()
-        );
-
-        assertEquals(
-                FraudStatus.BLOCKED,
-                result.getStatus()
-        );
-
-        assertEquals(
-                85,
-                result.getRiskScore()
-        );
-
-        assertEquals(
-                RiskLevel.HIGH,
-                result.getRiskLevel()
-        );
-
-        verify(fraudResultProducer, never())
-                .publishPassed(any());
+        verify(fraudResultProducer).publish(argThat(result ->
+                result.getFraudStatus() == FraudStatus.BLOCKED
+                        && result.getRiskScore() == 90
+        ));
+        verifyNoInteractions(fraudDecisionAgent);
+        verify(fraudTransactionRepository, never()).save(any());
     }
 
     @Test
-    void shouldRejectNullEvent() {
+    void shouldRejectInvalidEventBeforeLookingUpDecision() {
+        event.setAmount(BigDecimal.ZERO);
 
-        IllegalArgumentException exception =
-                assertThrows(
-                        IllegalArgumentException.class,
-                        () -> fraudDetectionService
-                                .evaluateTransaction(null)
-                );
-
-        assertEquals(
-                "PaymentInitiatedEvent cannot be null",
-                exception.getMessage()
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> fraudDetectionService.evaluateTransaction(event)
         );
 
         verifyNoInteractions(
-                riskScoreService,
-                fraudResultProducer
-        );
-    }
-
-    @Test
-    void shouldRejectBlankTransactionId() {
-
-        when(event.getTransactionId())
-                .thenReturn("");
-
-        IllegalArgumentException exception =
-                assertThrows(
-                        IllegalArgumentException.class,
-                        () -> fraudDetectionService
-                                .evaluateTransaction(event)
-                );
-
-        assertEquals(
-                "Transaction ID cannot be blank",
-                exception.getMessage()
-        );
-
-        verifyNoInteractions(
-                riskScoreService,
-                fraudResultProducer
-        );
-    }
-
-    @Test
-    void shouldRejectZeroAmount() {
-
-        when(event.getAmount())
-                .thenReturn(BigDecimal.ZERO);
-
-        IllegalArgumentException exception =
-                assertThrows(
-                        IllegalArgumentException.class,
-                        () -> fraudDetectionService
-                                .evaluateTransaction(event)
-                );
-
-        assertEquals(
-                "Payment amount must be greater than zero",
-                exception.getMessage()
-        );
-
-        verifyNoInteractions(
-                riskScoreService,
-                fraudResultProducer
+                fraudDecisionAgent,
+                fraudResultProducer,
+                fraudTransactionRepository
         );
     }
 }

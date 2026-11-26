@@ -7,9 +7,9 @@ spring:
     name: swiftpay-fraud-detection-service
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://postgres:5432/swiftpay}
-    username: ${DB_USERNAME:swiftpay}
-    password: ${DB_PASSWORD:swiftpay}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/swiftpay}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:12345}
     driver-class-name: org.postgresql.Driver
 
     hikari:
@@ -38,7 +38,7 @@ spring:
 
   kafka:
 
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
     consumer:
       group-id: ${KAFKA_CONSUMER_GROUP:fraud-detection-group}
@@ -53,17 +53,15 @@ spring:
 
       properties:
         spring.json.trusted.packages: "com.swiftpay.common.event,com.swiftpay.common.enums"
-
         spring.json.use.type.headers: true
-
         spring.json.value.default.type: com.swiftpay.common.event.PaymentInitiatedEvent
 
       max-poll-records: 100
 
-      properties:
-        max.poll.interval.ms: 300000
-        session.timeout.ms: 15000
-        heartbeat.interval.ms: 5000
+    properties:
+      max.poll.interval.ms: 300000
+      session.timeout.ms: 15000
+      heartbeat.interval.ms: 5000
 
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -83,7 +81,7 @@ spring:
   data:
 
     redis:
-      host: ${REDIS_HOST:redis}
+      host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       timeout: ${REDIS_TIMEOUT:2000ms}

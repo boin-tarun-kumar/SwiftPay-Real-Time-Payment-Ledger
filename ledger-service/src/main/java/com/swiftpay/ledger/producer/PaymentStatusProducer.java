@@ -11,6 +11,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
 @Component
 @RequiredArgsConstructor
 public class PaymentStatusProducer {
@@ -54,8 +58,24 @@ public class PaymentStatusProducer {
         event.setFailureReason(
                 reason);
 
-        kafkaTemplate.send(
+        try {
+            kafkaTemplate.send(
                 KafkaTopics.PAYMENT_FAILED,
-                event);
+                source.getTransactionId(),
+                event
+            ).get(30, TimeUnit.SECONDS);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(
+                    "Interrupted while publishing payment failure",
+                    exception
+            );
+        } catch (ExecutionException | TimeoutException exception) {
+            throw new IllegalStateException(
+                    "Failed to publish payment failure for "
+                            + source.getTransactionId(),
+                    exception
+            );
+        }
     }
 }

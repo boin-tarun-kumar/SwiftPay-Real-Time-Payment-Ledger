@@ -18,7 +18,8 @@ public class AnalyticsServiceImpl
 
     private final AnalyticsRepository analyticsRepository;
 
-    @Override
+    @SuppressWarnings("null")
+@Override
     public void saveAnalytics(
             PaymentCompletedEvent event
     ) {

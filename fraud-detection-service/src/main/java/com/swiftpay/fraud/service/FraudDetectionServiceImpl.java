@@ -1,16 +1,17 @@
 package com.swiftpay.fraud.service;
 
-import com.swiftpay.common.enums.FraudStatus;
-import com.swiftpay.common.enums.RiskLevel;
-import com.swiftpay.common.event.FraudCheckFailedEvent;
-import com.swiftpay.common.event.FraudCheckPassedEvent;
+import com.swiftpay.common.event.FraudCheckResultEvent;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
+import com.swiftpay.fraud.entity.FraudTransaction;
 import com.swiftpay.fraud.producer.FraudResultProducer;
+import com.swiftpay.fraud.repository.FraudTransactionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -18,8 +19,9 @@ import java.math.BigDecimal;
 public class FraudDetectionServiceImpl
         implements FraudDetectionService {
 
-    private final RiskScoreService riskScoreService;
+    private final FraudDecisionAgent fraudDecisionAgent;
     private final FraudResultProducer fraudResultProducer;
+    private final FraudTransactionRepository fraudTransactionRepository;
 
     @Override
     public void evaluateTransaction(PaymentInitiatedEvent event) {
@@ -28,79 +30,74 @@ public class FraudDetectionServiceImpl
 
         String transactionId = event.getTransactionId();
 
-        log.info(
-                "Starting fraud evaluation. transactionId={}, senderId={}, receiverId={}, amount={}",
-                transactionId,
-                event.getSenderId(),
-                event.getReceiverId(),
-                event.getAmount()
-        );
-
-        int riskScore = riskScoreService.calculateRiskScore(event);
-
-        RiskLevel riskLevel =
-                riskScoreService.determineRiskLevel(riskScore);
-
-        FraudStatus fraudStatus =
-                determineFraudStatus(riskLevel);
-
-        String reason =
-                riskScoreService.buildRiskReason(event, riskScore);
-
-        log.info(
-                "Fraud evaluation result. transactionId={}, riskScore={}, riskLevel={}, status={}, reason={}",
-                transactionId,
-                riskScore,
-                riskLevel,
-                fraudStatus,
-                reason
-        );
-
-        if (fraudStatus == FraudStatus.APPROVED) {
-
-            FraudCheckPassedEvent passedEvent =
-                    FraudCheckPassedEvent.builder()
-                            .transactionId(transactionId)
-                            .senderId(event.getSenderId())
-                            .receiverId(event.getReceiverId())
-                            .amount(event.getAmount())
-                            .currency(event.getCurrency())
-                            .status(FraudStatus.APPROVED)
-                            .riskScore(riskScore)
-                            .riskLevel(riskLevel)
-                            .reason(reason)
-                            .build();
-
-            fraudResultProducer.publishPassed(passedEvent);
-
-        } else {
-
-            FraudCheckFailedEvent failedEvent =
-                    FraudCheckFailedEvent.builder()
-                            .transactionId(transactionId)
-                            .senderId(event.getSenderId())
-                            .receiverId(event.getReceiverId())
-                            .amount(event.getAmount())
-                            .currency(event.getCurrency())
-                            .status(fraudStatus)
-                            .riskScore(riskScore)
-                            .riskLevel(riskLevel)
-                            .reason(reason)
-                            .build();
-
-            fraudResultProducer.publishFailed(failedEvent);
+        Optional<FraudTransaction> previousDecision =
+                fraudTransactionRepository.findByTransactionId(transactionId);
+        if (previousDecision.isPresent()) {
+            fraudResultProducer.publish(previousDecisionEvent(event, previousDecision.get()));
+            return;
         }
+
+        FraudDecisionAgent.FraudDecision decision =
+                fraudDecisionAgent.evaluate(event);
+        FraudTransaction transaction = FraudTransaction.builder()
+                .transactionId(transactionId)
+                .senderId(event.getSenderId().toString())
+                .receiverId(event.getReceiverId().toString())
+                .amount(event.getAmount())
+                .currency(event.getCurrency().name())
+                .riskScore(decision.riskScore())
+                .riskLevel(decision.riskLevel())
+                .status(decision.status())
+                .reason(decision.reason())
+                .evaluatedAt(LocalDateTime.now())
+                .build();
+        fraudTransactionRepository.save(transaction);
+
+        FraudCheckResultEvent result = resultEvent(event, decision);
+        fraudResultProducer.publish(result);
+
+        log.info(
+                "Fraud decision completed. transactionId={}, score={}, level={}, status={}",
+                transactionId,
+                decision.riskScore(),
+                decision.riskLevel(),
+                decision.status()
+        );
     }
 
-    private FraudStatus determineFraudStatus(
-            RiskLevel riskLevel) {
+    private FraudCheckResultEvent previousDecisionEvent(
+            PaymentInitiatedEvent event,
+            FraudTransaction previousDecision) {
+        FraudCheckResultEvent result = paymentDetails(event);
+        result.setFraudStatus(previousDecision.getStatus());
+        result.setRiskScore(previousDecision.getRiskScore());
+        result.setRiskLevel(previousDecision.getRiskLevel());
+        result.setReason(previousDecision.getReason());
+        return result;
+    }
 
-        return switch (riskLevel) {
+    private FraudCheckResultEvent resultEvent(
+            PaymentInitiatedEvent event,
+            FraudDecisionAgent.FraudDecision decision) {
+        FraudCheckResultEvent result = paymentDetails(event);
+        result.setFraudStatus(decision.status());
+        result.setRiskScore(decision.riskScore());
+        result.setRiskLevel(decision.riskLevel());
+        result.setReason(decision.reason());
+        return result;
+    }
 
-            case LOW, MEDIUM -> FraudStatus.APPROVED;
-
-            case HIGH -> FraudStatus.BLOCKED;
-        };
+    private FraudCheckResultEvent paymentDetails(PaymentInitiatedEvent event) {
+        FraudCheckResultEvent result = new FraudCheckResultEvent();
+        result.setEventId(event.getEventId());
+        result.setTransactionId(event.getTransactionId());
+        result.setEventTime(event.getEventTime());
+        result.setSource(event.getSource());
+        result.setSenderId(event.getSenderId());
+        result.setReceiverId(event.getReceiverId());
+        result.setAmount(event.getAmount());
+        result.setCurrency(event.getCurrency());
+        return result;
     }
 
     private void validateEvent(PaymentInitiatedEvent event) {
@@ -117,13 +114,13 @@ public class FraudDetectionServiceImpl
             );
         }
 
-        if (isBlank(event.getSenderId())) {
+        if (event.getSenderId() == null) {
             throw new IllegalArgumentException(
                     "Sender ID cannot be blank"
             );
         }
 
-        if (isBlank(event.getReceiverId())) {
+        if (event.getReceiverId() == null) {
             throw new IllegalArgumentException(
                     "Receiver ID cannot be blank"
             );
@@ -137,9 +134,9 @@ public class FraudDetectionServiceImpl
             );
         }
 
-        if (isBlank(event.getCurrency())) {
+        if (event.getCurrency() == null) {
             throw new IllegalArgumentException(
-                    "Currency cannot be blank"
+                    "Currency cannot be null"
             );
         }
     }

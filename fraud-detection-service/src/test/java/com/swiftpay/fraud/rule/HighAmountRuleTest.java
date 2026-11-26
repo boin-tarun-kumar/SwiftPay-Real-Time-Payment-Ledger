@@ -55,7 +55,7 @@ class HighAmountRuleTest {
         assertTrue(result.triggered());
 
         assertEquals(
-                50,
+                70,
                 result.riskPoints()
         );
 

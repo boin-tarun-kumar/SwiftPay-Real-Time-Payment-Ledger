@@ -22,6 +22,8 @@ Transaction Gateway
 ↓
 Kafka
 ↓
+Fraud Detection Service
+↓ fraud-check-result
 Ledger Service
 ↓
 Kafka
@@ -58,6 +60,23 @@ Responsibilities:
 - Credit receiver account
 - Persist ledger entries
 - Publish payment result
+
+### Fraud Detection Service
+
+Responsibilities:
+
+- Consume initiated payments and evaluate them in real time using a tool-using fraud decision agent
+- Combine amount, sender velocity, new receiver, and self-transfer signals into an explainable risk score
+- Persist decisions for audit and idempotent Kafka retries
+- Publish a fraud decision before the ledger can settle the payment
+
+The decision agent coordinates deterministic fraud-rule tools locally. It does not send payment data to an external AI provider.
+
+High-risk payments are blocked and emitted as failed payments; low- and medium-risk payments continue to the ledger.
+
+Endpoint:
+
+GET /health
 
 Endpoints:
 
@@ -118,6 +137,9 @@ Start infrastructure:
 
 ```bash
 docker-compose up -d
+```
+
+Services: Gateway `:8080`, Ledger `:8081`, Analytics `:8082`, and Fraud Detection `:8083`.
 
 ---
 

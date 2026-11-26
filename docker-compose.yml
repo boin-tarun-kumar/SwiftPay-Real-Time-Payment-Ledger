@@ -40,12 +40,15 @@ services:
 
       KAFKA_LISTENERS: >
         PLAINTEXT://:9092,
+        EXTERNAL://:29092,
         CONTROLLER://:29093
 
       KAFKA_ADVERTISED_LISTENERS: >
-        PLAINTEXT://localhost:9092
+        PLAINTEXT://kafka:9092,
+        EXTERNAL://localhost:29092
 
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: >
+        EXTERNAL:PLAINTEXT,
         CONTROLLER:PLAINTEXT,
         PLAINTEXT:PLAINTEXT
 
@@ -69,6 +72,13 @@ services:
     ports:
       - "8080:8080"
 
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/swiftpay
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+
     depends_on:
       - postgres
       - redis
@@ -82,8 +92,32 @@ services:
     ports:
       - "8081:8081"
 
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/swiftpay
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
     depends_on:
       - postgres
+      - kafka
+      - fraud-detection-service
+
+  fraud-detection-service:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/fraud.Dockerfile
+    ports:
+      - "8083:8083"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/swiftpay
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+    depends_on:
+      - postgres
+      - redis
       - kafka
 
   analytics-service:
@@ -93,6 +127,12 @@ services:
 
     ports:
       - "8082:8082"
+
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/swiftpay
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
 
     depends_on:
       - postgres

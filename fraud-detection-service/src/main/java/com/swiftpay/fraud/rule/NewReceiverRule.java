@@ -15,10 +15,11 @@ public class NewReceiverRule implements FraudRule {
 
     private static final int NEW_RECEIVER_RISK_POINTS = 15;
 
-    private static final Duration RECEIVER_HISTORY_TTL =
-            Duration.ofDays(30);
-
     private final RedisTemplate<String, Object> redisTemplate;
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${swiftpay.fraud.rules.receiver-history-days:30}")
+    private long receiverHistoryDays;
 
     @Override
     public RuleResult evaluate(PaymentInitiatedEvent event) {
@@ -48,29 +49,30 @@ public class NewReceiverRule implements FraudRule {
                 "fraud:receivers:"
                         + event.getSenderId();
 
-        Boolean receiverExists =
-                redisTemplate.opsForSet()
-                        .isMember(
-                                key,
-                                event.getReceiverId()
-                        );
+        Long added = redisTemplate.opsForSet()
+                .add(key, event.getReceiverId());
 
-        if (Boolean.FALSE.equals(receiverExists)) {
+        if (added == null) {
+            throw new IllegalStateException(
+                    "Redis did not confirm receiver history update"
+            );
+        }
+
+        if (added == 1) {
 
             /*
              * Store the receiver so future payments
              * from the same sender are recognized.
              */
-            redisTemplate.opsForSet()
-                    .add(
-                            key,
-                            event.getReceiverId()
-                    );
-
-            redisTemplate.expire(
+            Boolean expirySet = redisTemplate.expire(
                     key,
-                    RECEIVER_HISTORY_TTL
+                    Duration.ofDays(receiverHistoryDays)
             );
+            if (!Boolean.TRUE.equals(expirySet)) {
+                throw new IllegalStateException(
+                        "Redis did not set the receiver history expiry"
+                );
+            }
 
             log.debug(
                     "New receiver detected. senderId={}, receiverId={}",

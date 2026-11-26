@@ -22,6 +22,7 @@ public class KafkaProducerConfig {
     @Value("${spring.kafka.bootstrap-servers}")
     private String bootstrapServers;
 
+    @SuppressWarnings("removal")
     @Bean
     public ProducerFactory<String, Object> producerFactory() {
 

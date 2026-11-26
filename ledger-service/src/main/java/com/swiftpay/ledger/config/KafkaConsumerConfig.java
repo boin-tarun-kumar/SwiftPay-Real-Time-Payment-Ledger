@@ -1,5 +1,6 @@
 package com.swiftpay.ledger.config;
 
+import com.swiftpay.common.event.FraudCheckResultEvent;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 
@@ -22,7 +23,7 @@ public class KafkaConsumerConfig {
     private String bootstrapServers;
 
     @Bean
-    public ConcurrentKafkaListenerContainerFactory<String, Object>
+    public ConcurrentKafkaListenerContainerFactory<String, FraudCheckResultEvent>
     kafkaListenerContainerFactory() {
 
         Map<String, Object> config =
@@ -38,15 +39,23 @@ public class KafkaConsumerConfig {
                 "ledger-group"
         );
 
-        DefaultKafkaConsumerFactory<String, Object>
+        @SuppressWarnings("deprecation")
+        JsonDeserializer<FraudCheckResultEvent> deserializer =
+                new JsonDeserializer<>(FraudCheckResultEvent.class);
+        deserializer.addTrustedPackages(
+                "com.swiftpay.common.event",
+                "com.swiftpay.common.enums"
+        );
+
+        DefaultKafkaConsumerFactory<String, FraudCheckResultEvent>
                 factory =
                 new DefaultKafkaConsumerFactory<>(
                         config,
                         new StringDeserializer(),
-                        new JsonDeserializer<>(Object.class)
+                        deserializer
                 );
 
-        ConcurrentKafkaListenerContainerFactory<String, Object>
+        ConcurrentKafkaListenerContainerFactory<String, FraudCheckResultEvent>
                 listenerFactory =
                 new ConcurrentKafkaListenerContainerFactory<>();
 

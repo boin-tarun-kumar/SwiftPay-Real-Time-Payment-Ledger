@@ -1,7 +1,8 @@
 package com.swiftpay.fraud.integration;
 
-import com.swiftpay.common.event.FraudCheckFailedEvent;
-import com.swiftpay.common.event.FraudCheckPassedEvent;
+import com.swiftpay.common.enums.CurrencyType;
+import com.swiftpay.common.enums.FraudStatus;
+import com.swiftpay.common.event.FraudCheckResultEvent;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -108,22 +109,6 @@ class FraudDetectionFlowIT {
                         .getMappedPort(6379)
         );
 
-        /*
-         * The @EmbeddedKafka annotation exposes the broker
-         * through the Spring Kafka bootstrap property.
-         */
-        registry.add(
-                "spring.kafka.bootstrap-servers",
-                () -> "localhost:"
-                        + embeddedKafkaBroker
-                        .getKafkaServer(0)
-                        .config()
-                        .getString(
-                                "listeners"
-                        )
-                        .split(":")[2]
-        );
-
         registry.add(
                 "spring.flyway.enabled",
                 () -> "false"
@@ -183,14 +168,9 @@ class FraudDetectionFlowIT {
     @Test
     void shouldProcessLowRiskPayment() {
 
-        PaymentInitiatedEvent event =
-                PaymentInitiatedEvent.builder()
-                        .transactionId("TXN-IT-001")
-                        .senderId("USER-1001")
-                        .receiverId("USER-2001")
-                        .amount(new BigDecimal("1000.00"))
-                        .currency("INR")
-                        .build();
+        PaymentInitiatedEvent event = payment(
+                "TXN-IT-001", 1001L, 2001L, "1000.00"
+        );
 
         kafkaTemplate.send(
                 PAYMENT_INITIATED_TOPIC,
@@ -212,36 +192,24 @@ class FraudDetectionFlowIT {
                 record.key()
         );
 
-        assertInstanceOf(
-                FraudCheckPassedEvent.class,
-                record.value()
-        );
-
-        FraudCheckPassedEvent result =
-                (FraudCheckPassedEvent) record.value();
+        FraudCheckResultEvent result =
+                (FraudCheckResultEvent) record.value();
 
         assertEquals(
                 "TXN-IT-001",
                 result.getTransactionId()
         );
 
-        assertEquals(
-                0,
-                result.getRiskScore()
-        );
+        assertEquals(15, result.getRiskScore());
+        assertEquals(FraudStatus.APPROVED, result.getFraudStatus());
     }
 
     @Test
     void shouldBlockHighRiskPayment() {
 
-        PaymentInitiatedEvent event =
-                PaymentInitiatedEvent.builder()
-                        .transactionId("TXN-IT-002")
-                        .senderId("USER-1002")
-                        .receiverId("USER-2002")
-                        .amount(new BigDecimal("150000.00"))
-                        .currency("INR")
-                        .build();
+        PaymentInitiatedEvent event = payment(
+                "TXN-IT-002", 1002L, 2002L, "150000.00"
+        );
 
         kafkaTemplate.send(
                 PAYMENT_INITIATED_TOPIC,
@@ -258,22 +226,30 @@ class FraudDetectionFlowIT {
 
         assertNotNull(record);
 
-        assertInstanceOf(
-                FraudCheckFailedEvent.class,
-                record.value()
-        );
-
-        FraudCheckFailedEvent result =
-                (FraudCheckFailedEvent) record.value();
+        FraudCheckResultEvent result =
+                (FraudCheckResultEvent) record.value();
 
         assertEquals(
                 "TXN-IT-002",
                 result.getTransactionId()
         );
 
-        assertTrue(
-                result.getRiskScore() >= 70
-        );
+        assertTrue(result.getRiskScore() >= 70);
+        assertEquals(FraudStatus.BLOCKED, result.getFraudStatus());
+    }
+
+    private PaymentInitiatedEvent payment(
+            String transactionId,
+            Long senderId,
+            Long receiverId,
+            String amount) {
+        PaymentInitiatedEvent event = new PaymentInitiatedEvent();
+        event.setTransactionId(transactionId);
+        event.setSenderId(senderId);
+        event.setReceiverId(receiverId);
+        event.setAmount(new BigDecimal(amount));
+        event.setCurrency(CurrencyType.INR);
+        return event;
     }
 
     private ConsumerRecord<String, Object> waitForFraudResult(

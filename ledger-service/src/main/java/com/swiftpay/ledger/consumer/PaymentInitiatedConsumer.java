@@ -1,7 +1,8 @@
 package com.swiftpay.ledger.consumer;
 
 import com.swiftpay.common.constants.KafkaTopics;
-import com.swiftpay.common.event.PaymentInitiatedEvent;
+import com.swiftpay.common.enums.FraudStatus;
+import com.swiftpay.common.event.FraudCheckResultEvent;
 import com.swiftpay.ledger.service.LedgerService;
 
 import lombok.RequiredArgsConstructor;
@@ -16,14 +17,22 @@ public class PaymentInitiatedConsumer {
     private final LedgerService ledgerService;
 
     @KafkaListener(
-            topics =
-                    KafkaTopics.PAYMENT_INITIATED,
+            topics = KafkaTopics.FRAUD_CHECK_RESULT,
             groupId = "ledger-group"
     )
     public void consume(
-            PaymentInitiatedEvent event) {
+            FraudCheckResultEvent event) {
+        if (event == null || event.getFraudStatus() == null) {
+            throw new IllegalArgumentException(
+                    "Fraud decision event and status are required"
+            );
+        }
 
-        ledgerService.processPayment(
-                event);
+        if (event.getFraudStatus() == FraudStatus.APPROVED) {
+            ledgerService.processPayment(event);
+            return;
+        }
+
+        ledgerService.rejectPayment(event, event.getReason());
     }
 }

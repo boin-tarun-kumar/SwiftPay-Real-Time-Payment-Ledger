@@ -13,4 +13,7 @@ public final class KafkaTopics {
 
     public static final String PAYMENT_FAILED =
             "payment-failed";
+
+    public static final String FRAUD_CHECK_RESULT =
+            "fraud-check-result";
 }

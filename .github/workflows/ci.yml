@@ -56,3 +56,4 @@ jobs:
             transaction-gateway-service/target/*.jar
             ledger-service/target/*.jar
             analytics-service/target/*.jar
+            fraud-detection-service/target/*.jar

@@ -1,257 +1,81 @@
 package com.swiftpay.fraud.service;
 
+import com.swiftpay.common.enums.FraudStatus;
 import com.swiftpay.common.enums.RiskLevel;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
-import org.junit.jupiter.api.BeforeEach;
+import com.swiftpay.fraud.rule.FraudRule;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
-import java.math.BigDecimal;
+import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@ExtendWith(MockitoExtension.class)
 class RiskScoreServiceTest {
 
-    @Mock
-    private RedisTemplate<String, Object> redisTemplate;
-
-    @Mock
-    private ValueOperations<String, Object> valueOperations;
-
-    @InjectMocks
-    private RiskScoreServiceImpl riskScoreService;
-
-    private PaymentInitiatedEvent event;
-
-    @BeforeEach
-    void setUp() {
-
-        event = mock(PaymentInitiatedEvent.class);
-
-        when(event.getTransactionId())
-                .thenReturn("TXN-10001");
-
-        when(event.getSenderId())
-                .thenReturn("USER-1001");
-
-        when(event.getReceiverId())
-                .thenReturn("USER-2001");
-
-        when(event.getCurrency())
-                .thenReturn("INR");
-
-        when(redisTemplate.opsForValue())
-                .thenReturn(valueOperations);
-    }
-
     @Test
-    void shouldCalculateLowRiskScore() {
+    void shouldCombineRuleEvidenceAndBlockHighRiskPayment() {
+        FraudRule amountRule = rule(
+                FraudRule.RuleResult.triggered(50, "HIGH_TRANSACTION_AMOUNT")
+        );
+        FraudRule velocityRule = rule(
+                FraudRule.RuleResult.triggered(40, "HIGH_TRANSACTION_VELOCITY")
+        );
+        FraudDecisionAgent agent = new FraudDecisionAgent(
+                List.of(amountRule, velocityRule)
+        );
 
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("1000"));
+        FraudDecisionAgent.FraudDecision decision =
+                agent.evaluate(new PaymentInitiatedEvent());
 
-        when(valueOperations.increment(anyString()))
-                .thenReturn(1L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(0, score);
-    }
-
-    @Test
-    void shouldAddHighAmountRiskPoints() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("150000"));
-
-        when(valueOperations.increment(anyString()))
-                .thenReturn(1L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(50, score);
-    }
-
-    @Test
-    void shouldAddMediumAmountRiskPoints() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("75000"));
-
-        when(valueOperations.increment(anyString()))
-                .thenReturn(1L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(25, score);
-    }
-
-    @Test
-    void shouldAddHighVelocityRiskPoints() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("1000"));
-
-        when(valueOperations.increment(anyString()))
-                .thenReturn(6L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(40, score);
-    }
-
-    @Test
-    void shouldAddMediumVelocityRiskPoints() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("1000"));
-
-        when(valueOperations.increment(anyString()))
-                .thenReturn(4L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(20, score);
-    }
-
-    @Test
-    void shouldAddSelfTransferRiskPoints() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("1000"));
-
-        when(event.getReceiverId())
-                .thenReturn("USER-1001");
-
-        when(valueOperations.increment(anyString()))
-                .thenReturn(1L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(30, score);
-    }
-
-    @Test
-    void shouldCapRiskScoreAt100() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("150000"));
-
-        when(event.getReceiverId())
-                .thenReturn("USER-1001");
-
-        when(valueOperations.increment(anyString()))
-                .thenReturn(6L);
-
-        int score =
-                riskScoreService.calculateRiskScore(event);
-
-        assertEquals(100, score);
-    }
-
-    @Test
-    void shouldDetermineLowRisk() {
-
+        assertEquals(90, decision.riskScore());
+        assertEquals(RiskLevel.HIGH, decision.riskLevel());
+        assertEquals(FraudStatus.BLOCKED, decision.status());
         assertEquals(
-                RiskLevel.LOW,
-                riskScoreService.determineRiskLevel(20)
+                "HIGH_TRANSACTION_AMOUNT,HIGH_TRANSACTION_VELOCITY",
+                decision.reason()
         );
     }
 
     @Test
-    void shouldDetermineMediumRisk() {
-
-        assertEquals(
-                RiskLevel.MEDIUM,
-                riskScoreService.determineRiskLevel(50)
+    void shouldCapCombinedScoreAndBlockHighRisk() {
+        FraudRule rule = rule(
+                FraudRule.RuleResult.triggered(120, "SIGNAL")
         );
+        FraudDecisionAgent agent = new FraudDecisionAgent(List.of(rule));
+        ReflectionTestUtils.setField(agent, "maximumRiskScore", 100);
+
+        FraudDecisionAgent.FraudDecision decision =
+                agent.evaluate(new PaymentInitiatedEvent());
+
+        assertEquals(100, decision.riskScore());
+        assertEquals(FraudStatus.BLOCKED, decision.status());
     }
 
     @Test
-    void shouldDetermineHighRisk() {
+    void shouldApproveTransactionWithNoTriggeredRules() {
+        FraudDecisionAgent agent = new FraudDecisionAgent(List.of());
 
-        assertEquals(
-                RiskLevel.HIGH,
-                riskScoreService.determineRiskLevel(80)
-        );
+        FraudDecisionAgent.FraudDecision decision =
+                agent.evaluate(new PaymentInitiatedEvent());
+
+        assertEquals(0, decision.riskScore());
+        assertEquals(RiskLevel.LOW, decision.riskLevel());
+        assertEquals(FraudStatus.APPROVED, decision.status());
+        assertEquals("NO_RISK_RULES_TRIGGERED", decision.reason());
     }
 
-    @Test
-    void shouldBuildHighAmountReason() {
+    private FraudRule rule(FraudRule.RuleResult result) {
+        return new FraudRule() {
+            @Override
+            public RuleResult evaluate(PaymentInitiatedEvent event) {
+                return result;
+            }
 
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("150000"));
-
-        when(valueOperations.get(anyString()))
-                .thenReturn(1L);
-
-        String reason =
-                riskScoreService.buildRiskReason(
-                        event,
-                        50
-                );
-
-        assertEquals(
-                "HIGH_TRANSACTION_AMOUNT",
-                reason
-        );
-    }
-
-    @Test
-    void shouldBuildHighVelocityReason() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("1000"));
-
-        when(valueOperations.get(anyString()))
-                .thenReturn(6L);
-
-        String reason =
-                riskScoreService.buildRiskReason(
-                        event,
-                        40
-                );
-
-        assertEquals(
-                "HIGH_TRANSACTION_VELOCITY",
-                reason
-        );
-    }
-
-    @Test
-    void shouldBuildSelfTransferReason() {
-
-        when(event.getAmount())
-                .thenReturn(new BigDecimal("1000"));
-
-        when(event.getReceiverId())
-                .thenReturn("USER-1001");
-
-        when(valueOperations.get(anyString()))
-                .thenReturn(1L);
-
-        String reason =
-                riskScoreService.buildRiskReason(
-                        event,
-                        30
-                );
-
-        assertEquals(
-                "SELF_TRANSFER",
-                reason
-        );
+            @Override
+            public String getRuleName() {
+                return "TEST_RULE";
+            }
+        };
     }
 }

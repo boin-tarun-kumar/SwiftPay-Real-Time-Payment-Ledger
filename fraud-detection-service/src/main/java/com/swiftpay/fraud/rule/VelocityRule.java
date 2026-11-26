@@ -17,14 +17,19 @@ public class VelocityRule implements FraudRule {
 
     private static final int MEDIUM_VELOCITY_RISK_POINTS = 20;
 
-    private static final long HIGH_VELOCITY_THRESHOLD = 5;
-
-    private static final long MEDIUM_VELOCITY_THRESHOLD = 3;
-
-    private static final Duration VELOCITY_WINDOW =
-            Duration.ofMinutes(1);
-
     private final RedisTemplate<String, Object> redisTemplate;
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${swiftpay.fraud.rules.high-velocity-threshold:5}")
+    private long highVelocityThreshold;
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${swiftpay.fraud.rules.medium-velocity-threshold:3}")
+    private long mediumVelocityThreshold;
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${swiftpay.fraud.rules.velocity-window-seconds:60}")
+    private long velocityWindowSeconds;
 
     @Override
     public RuleResult evaluate(PaymentInitiatedEvent event) {
@@ -41,7 +46,9 @@ public class VelocityRule implements FraudRule {
                 redisTemplate.opsForValue().increment(key);
 
         if (transactionCount == null) {
-            return RuleResult.notTriggered();
+            throw new IllegalStateException(
+                    "Redis did not return a sender velocity count"
+            );
         }
 
         /*
@@ -55,11 +62,15 @@ public class VelocityRule implements FraudRule {
          * ...
          */
         if (transactionCount == 1) {
-
-            redisTemplate.expire(
+            Boolean expirySet = redisTemplate.expire(
                     key,
-                    VELOCITY_WINDOW
+                    Duration.ofSeconds(velocityWindowSeconds)
             );
+            if (!Boolean.TRUE.equals(expirySet)) {
+                throw new IllegalStateException(
+                        "Redis did not set the sender velocity expiry"
+                );
+            }
         }
 
         log.debug(
@@ -68,7 +79,7 @@ public class VelocityRule implements FraudRule {
                 transactionCount
         );
 
-        if (transactionCount > HIGH_VELOCITY_THRESHOLD) {
+        if (transactionCount > highVelocityThreshold) {
 
             return RuleResult.triggered(
                     HIGH_VELOCITY_RISK_POINTS,
@@ -76,7 +87,7 @@ public class VelocityRule implements FraudRule {
             );
         }
 
-        if (transactionCount > MEDIUM_VELOCITY_THRESHOLD) {
+        if (transactionCount > mediumVelocityThreshold) {
 
             return RuleResult.triggered(
                     MEDIUM_VELOCITY_RISK_POINTS,

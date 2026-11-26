@@ -1,5 +1,6 @@
 package com.swiftpay.fraud.consumer;
 
+import com.swiftpay.common.constants.KafkaTopics;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
 import com.swiftpay.fraud.service.FraudDetectionService;
 import lombok.RequiredArgsConstructor;
@@ -12,20 +13,19 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class PaymentInitiatedConsumer {
 
-    private static final String PAYMENT_INITIATED_TOPIC = "payment-initiated";
-
     private final FraudDetectionService fraudDetectionService;
 
     @KafkaListener(
-            topics = PAYMENT_INITIATED_TOPIC,
+            topics = KafkaTopics.PAYMENT_INITIATED,
             groupId = "${spring.kafka.consumer.group-id}",
             containerFactory = "fraudKafkaListenerContainerFactory"
     )
     public void consume(PaymentInitiatedEvent event) {
 
         if (event == null) {
-            log.warn("Received null PaymentInitiatedEvent");
-            return;
+            throw new IllegalArgumentException(
+                    "PaymentInitiatedEvent cannot be null"
+            );
         }
 
         log.info(
@@ -36,30 +36,11 @@ public class PaymentInitiatedConsumer {
                 event.getAmount()
         );
 
-        try {
+        fraudDetectionService.evaluateTransaction(event);
 
-            fraudDetectionService.evaluateTransaction(event);
-
-            log.info(
-                    "Fraud evaluation completed successfully. transactionId={}",
-                    event.getTransactionId()
-            );
-
-        } catch (Exception exception) {
-
-            log.error(
-                    "Fraud evaluation failed. transactionId={}",
-                    event.getTransactionId(),
-                    exception
-            );
-
-            /*
-             * Re-throwing the exception is important.
-             *
-             * Spring Kafka's DefaultErrorHandler from
-             * KafkaConsumerConfig will then perform retries.
-             */
-            throw exception;
-        }
+        log.info(
+                "Fraud evaluation completed successfully. transactionId={}",
+                event.getTransactionId()
+        );
     }
 }

@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 @Slf4j
 public class HighAmountRule implements FraudRule {
 
-    private static final int HIGH_AMOUNT_RISK_POINTS = 50;
+    private static final int HIGH_AMOUNT_RISK_POINTS = 70;
 
     private static final int MEDIUM_AMOUNT_RISK_POINTS = 25;
 

@@ -2,6 +2,7 @@ package com.swiftpay.ledger.service;
 
 import com.swiftpay.common.enums.EntryType;
 import com.swiftpay.common.enums.PaymentStatus;
+import com.swiftpay.common.event.FraudCheckResultEvent;
 import com.swiftpay.common.event.PaymentInitiatedEvent;
 import com.swiftpay.ledger.entity.Account;
 import com.swiftpay.ledger.entity.LedgerEntry;
@@ -113,5 +114,15 @@ public class LedgerServiceImpl
 
         paymentStatusProducer
                 .publishCompletedEvent(event);
+    }
+
+    @Override
+    public void rejectPayment(
+            FraudCheckResultEvent event,
+            String reason) {
+        paymentStatusProducer.publishFailedEvent(
+                event,
+                reason == null ? "FRAUD_CHECK_BLOCKED" : reason
+        );
     }
 }
